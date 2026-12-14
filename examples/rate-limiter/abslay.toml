@@ -1,0 +1,25 @@
+#:schema ../../schemas/abslay-config.schema.json
+
+[project]
+name = "rate-limiter"
+target_language = "rust"
+contract_file = "contract.json"
+lock_file = "abslay.lock"
+
+[roles.architect]
+provider_config = "../../configs/providers/local-agy.toml"
+max_usd_per_run = 2.00
+escalation_extra_retries = 2
+
+[roles.worker]
+provider_config = "../../configs/providers/local-llama-server.toml"
+max_local_retries = 3
+parallel_units = 2
+
+[sandbox]
+driver = "bubblewrap"
+bwrap_binary = "bwrap"
+unshare_net = true
+per_test_timeout_ms = 5000
+verification_tier = "standard"
+target_seed_dir = "target/abslay-base"

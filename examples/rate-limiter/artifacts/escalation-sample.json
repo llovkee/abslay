@@ -1,0 +1,13 @@
+{
+  "module_id": "rate_limiter",
+  "unit_id": "refill",
+  "failed_attempts": 3,
+  "resolution": {
+    "kind": "enrich_hint",
+    "algorithmic_hint": "Compute elapsed_ms using now_ms.get().checked_sub(last_refill_ms.get()) and widen to u128 before multiplying by refill_rate.get() and dividing by 1000, then clamp to capacity.get().",
+    "avoid_patterns": [
+      "Raw integer + or - operators that violate clippy::arithmetic_side_effects.",
+      "Using floating-point division that introduces rounding drift."
+    ]
+  }
+}

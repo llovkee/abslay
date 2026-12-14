@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://abslay.dev/schemas/abslay-config.schema.json",
+  "title": "abslay Project Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "roles", "sandbox"],
+  "properties": {
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "target_language", "contract_file", "lock_file"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "target_language": {
+          "type": "string",
+          "enum": ["rust"],
+          "description": "Selects the compiled LanguageAdapter implementation (v1 ships RustLanguageAdapter; core orchestration is language-agnostic)."
+        },
+        "contract_file": { "type": "string", "minLength": 1 },
+        "lock_file": { "type": "string", "minLength": 1 },
+        "workspace_root": { "type": "string", "minLength": 1 }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["architect", "worker"],
+      "properties": {
+        "architect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider_config", "max_usd_per_run", "escalation_extra_retries"],
+          "properties": {
+            "provider_config": { "type": "string", "minLength": 1 },
+            "max_usd_per_run": { "type": "number", "minimum": 0.0 },
+            "escalation_extra_retries": { "type": "integer", "minimum": 0, "maximum": 5 }
+          }
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider_config", "max_local_retries", "parallel_units"],
+          "properties": {
+            "provider_config": { "type": "string", "minLength": 1 },
+            "max_local_retries": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "parallel_units": { "type": "integer", "minimum": 1, "maximum": 16 }
+          }
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver", "unshare_net", "per_test_timeout_ms", "verification_tier"],
+      "properties": {
+        "driver": {
+          "type": "string",
+          "enum": ["bubblewrap", "macos_sandbox_exec", "oci_container", "firecracker"]
+        },
+        "bwrap_binary": { "type": "string", "minLength": 1, "default": "bwrap" },
+        "oci_runtime": { "type": "string", "minLength": 1 },
+        "unshare_net": { "type": "boolean" },
+        "per_test_timeout_ms": { "type": "integer", "minimum": 100 },
+        "verification_tier": { "type": "string", "enum": ["standard", "formal"] },
+        "target_seed_dir": { "type": "string", "minLength": 1, "default": "target/abslay-base" },
+        "allowlist_ro_mounts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

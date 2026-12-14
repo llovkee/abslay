@@ -1,0 +1,42 @@
+#:schema ../../schemas/provider-config.schema.json
+
+provider_id = "google-gemini-architect"
+display_name = "Google Gemini Architect"
+role_compatibility = ["architect"]
+protocol = "google_gemini"
+
+[endpoint]
+base_url = "https://generativelanguage.googleapis.com"
+api_version = "v1beta"
+timeout_ms = 120000
+max_retries = 3
+backoff_initial_ms = 1000
+
+[auth]
+strategy = "header_env"
+env_var = "GEMINI_API_KEY"
+header_name = "x-goog-api-key"
+
+[model]
+model_id = "gemini-2.5-pro"
+context_window_tokens = 1048576
+max_output_tokens = 16384
+
+[sampling]
+temperature = 0.2
+top_p = 0.95
+
+[structured_output]
+mode = "gemini_response_schema"
+strict = true
+
+[reasoning]
+enabled = true
+effort = "high"
+
+[concurrency]
+max_parallel_requests = 2
+
+[pricing]
+input_usd_per_1m_tokens = 1.25
+output_usd_per_1m_tokens = 10.00

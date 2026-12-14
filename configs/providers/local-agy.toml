@@ -1,0 +1,57 @@
+#:schema ../../schemas/provider-config.schema.json
+
+provider_id = "local-agy-architect"
+display_name = "Antigravity CLI (agy) Architect Harness"
+role_compatibility = ["architect"]
+protocol = "cli_harness"
+
+[endpoint]
+# Empty base_url because cli_harness communicates via subprocess stdio.
+base_url = ""
+timeout_ms = 180000
+max_retries = 1
+backoff_initial_ms = 500
+
+[auth]
+strategy = "cli_session"
+
+[model]
+model_id = "default"
+context_window_tokens = 1000000
+max_output_tokens = 16384
+
+[sampling]
+temperature = 0.2
+top_p = 1.0
+
+[structured_output]
+mode = "cli_json_schema"
+strict = true
+
+[reasoning]
+enabled = true
+effort = "high"
+
+[concurrency]
+max_parallel_requests = 1
+
+[pricing]
+# Account-billed via agy CLI session; local USD tracker records 0.0.
+input_usd_per_1m_tokens = 0.0
+output_usd_per_1m_tokens = 0.0
+
+[cli]
+binary = "agy"
+# Batch mode enforces JSON Schema output and disables slash-command expansion.
+batch_args = [
+  "--print",
+  "--output-format",
+  "json",
+  "--effort",
+  "high",
+  "--sandbox",
+  "--disable-slash-commands",
+]
+# Session mode uses Agent Client Protocol over isolated per-session worker processes.
+session_args = ["acp", "--stdio", "--sandbox", "--process-per-session"]
+sandbox = true

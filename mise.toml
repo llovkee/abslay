@@ -1,0 +1,132 @@
+[tools]
+rust = "1.100.1"
+uv = "0.13.15"
+taplo = "0.10.0"
+"cargo-nextest" = "0.9.152"
+jq = "1.8.2"
+
+[tasks."verify:schemas"]
+description = "Validate JSON Schemas, lockfile, and reference JSON artifacts"
+run = """
+uvx --from check-jsonschema==0.40.0 check-jsonschema --check-metaschema \
+  schemas/provider-config.schema.json \
+  schemas/abslay-config.schema.json \
+  schemas/contract.schema.json \
+  schemas/task-slice.schema.json \
+  schemas/escalation.schema.json \
+  schemas/lockfile.schema.json
+uvx --from check-jsonschema==0.40.0 check-jsonschema \
+  --schemafile schemas/contract.schema.json \
+  examples/rate-limiter/contract.json
+uvx --from check-jsonschema==0.40.0 check-jsonschema \
+  --schemafile schemas/lockfile.schema.json \
+  examples/rate-limiter/abslay.lock
+uvx --from check-jsonschema==0.40.0 check-jsonschema \
+  --schemafile schemas/task-slice.schema.json \
+  examples/rate-limiter/artifacts/task-slice-consume.json \
+  examples/rate-limiter/artifacts/task-slice-acquire.json
+uvx --from check-jsonschema==0.40.0 check-jsonschema \
+  --schemafile schemas/escalation.schema.json \
+  examples/rate-limiter/artifacts/escalation-sample.json
+"""
+
+[tasks."verify:toml"]
+description = "Check TOML formatting and schema compliance with taplo"
+run = """
+taplo fmt --check
+taplo check
+"""
+
+[tasks."verify:example"]
+description = "Format-check, lint, compile, and run completed unit wave tests"
+dir = "examples/rate-limiter"
+run = """
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run --no-run
+cargo nextest run --test contract_test -E 'test(/^unit_consume::/)'
+"""
+
+[tasks."verify:sandbox"]
+description = "Execute unit_consume wave inside zero-trust allowlist bubblewrap sandbox"
+depends = ["verify:example"]
+run = """
+bwrap \
+  --tmpfs / \
+  --ro-bind /usr /usr \
+  --symlink usr/lib /lib \
+  --symlink usr/lib64 /lib64 \
+  --symlink usr/bin /bin \
+  --dev /dev \
+  --proc /proc \
+  --tmpfs /tmp \
+  --tmpfs "$HOME" \
+  --ro-bind "$HOME/.local/share/mise" "$HOME/.local/share/mise" \
+  --ro-bind "$(pwd)/examples/rate-limiter" /workspace \
+  --bind "$(pwd)/examples/rate-limiter/target" /workspace/target \
+  --chdir /workspace \
+  --unshare-all \
+  --clearenv \
+  --setenv PATH "$PATH" \
+  --setenv HOME /tmp \
+  --setenv CARGO_HOME "$CARGO_HOME" \
+  --setenv RUSTUP_HOME "$RUSTUP_HOME" \
+  --setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN" \
+  -- cargo nextest run --offline --test contract_test -E 'test(/^unit_consume::/)'
+"""
+
+[tasks."verify:lock"]
+description = "Verify BLAKE3 lockfile digests, AST projection invariance, and 250-line limit"
+run = """
+uvx --from blake3==1.0.12 python3 -c '
+import json, pathlib, re
+from blake3 import blake3
+
+def project_interface(src: str) -> str:
+    out, i, n = [], 0, len(src)
+    while i < n:
+        m = re.match(r"mod\\s+__abslay_unit_[a-z0-9_]+\\s*\\{", src[i:])
+        if m:
+            j, depth = i + m.end() - 1, 0
+            while j < n:
+                depth += (src[j] == "{") - (src[j] == "}")
+                j += 1
+                if depth == 0:
+                    break
+            i = j
+        else:
+            out.append(src[i])
+            i += 1
+    s = "".join(out)
+    q = chr(34)
+    s = re.sub(r"\\{\\s*(?:let\\s+_\\s*=[^;]+;\\s*)?todo!\\(" + q + r"abslay:unit:([a-z0-9_]+)" + q + r"\\)\\s*\\}", r"{ todo!(" + q + r"abslay:unit:\\1" + q + r") }", s)
+    s = re.sub(r"\\{\\s*__abslay_unit_([a-z0-9_]+)::execute\\([^)]*\\)\\s*\\}", r"{ todo!(" + q + r"abslay:unit:\\1" + q + r") }", s)
+    return "\\n".join(line.rstrip() for line in s.strip().splitlines()) + "\\n"
+
+root = pathlib.Path("examples/rate-limiter")
+lock = json.loads((root / "abslay.lock").read_text())
+assert blake3((root / "abslay.toml").read_bytes()).hexdigest() == lock["files"]["abslay_toml_blake3"]
+assert blake3((root / "contract.json").read_bytes()).hexdigest() == lock["files"]["contract_json_blake3"]
+assert blake3((root / "tests/contract_test.rs").read_bytes()).hexdigest() == lock["files"]["test_file_blake3"]
+src = (root / "src/lib.rs").read_text()
+proj = project_interface(src)
+actual = blake3(proj.encode()).hexdigest()
+expected = lock["interface_projection"]["projected_blake3"]
+assert actual == expected, f"{actual} != {expected}"
+mutated_impl = src.replace("let available = snapshot.tokens.get();", "let available = snapshot.tokens.get(); /* splice-edit */")
+assert blake3(project_interface(mutated_impl).encode()).hexdigest() == actual
+mutated_sig = src.replace("pub fn consume(self", "pub fn consume_v2(self")
+assert blake3(project_interface(mutated_sig).encode()).hexdigest() != actual
+print("BLAKE3 lockfile and AST projection invariance: OK")
+'
+awk '{ lines[FILENAME] = FNR } END { for (f in lines) if (lines[f] >= 250) { printf "%s has %d lines (limit < 250)\\n", f, lines[f]; exit 1 } }' \
+  README.md mise.toml .taplo.toml docs/*.md docs/adr/*.md schemas/*.json \
+  configs/providers/*.toml examples/rate-limiter/Cargo.toml \
+  examples/rate-limiter/abslay.toml examples/rate-limiter/contract.json \
+  examples/rate-limiter/src/lib.rs examples/rate-limiter/tests/contract_test.rs \
+  examples/rate-limiter/artifacts/*.json
+"""
+
+[tasks.verify]
+description = "Run all schema, TOML, Rust contract, sandbox, and lockfile gates"
+depends = ["verify:schemas", "verify:toml", "verify:example", "verify:sandbox", "verify:lock"]

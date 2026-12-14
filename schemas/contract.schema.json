@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abslay.dev/schemas/contract.schema.json",
+  "title": "abslay Module Contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "module_id",
+    "crate_path",
+    "interface_file",
+    "test_file",
+    "verification_tier",
+    "units"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "module_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "crate_path": { "type": "string", "minLength": 1 },
+    "interface_file": { "type": "string", "minLength": 1 },
+    "test_file": { "type": "string", "minLength": 1 },
+    "verification_tier": { "type": "string", "enum": ["standard", "formal"] },
+    "upstream_contracts": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "integration_test_filter": {
+      "type": "string",
+      "pattern": "^test\\(.*\\)$"
+    },
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit_id",
+          "anchor",
+          "item_kind",
+          "item_path",
+          "test_filter",
+          "summary",
+          "depends_on",
+          "preconditions",
+          "postconditions",
+          "invariants",
+          "error_cases",
+          "complexity_limits",
+          "allowed_imports"
+        ],
+        "properties": {
+          "unit_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "anchor": { "type": "string", "pattern": "^abslay:unit:[a-z0-9_]+$" },
+          "item_kind": {
+            "type": "string",
+            "enum": ["free_fn", "inherent_method", "trait_impl_method"]
+          },
+          "item_path": { "type": "string", "minLength": 1 },
+          "test_filter": { "type": "string", "pattern": "^test\\(.*\\)$" },
+          "summary": { "type": "string", "minLength": 10 },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z0-9_]+$" }
+          },
+          "preconditions": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "postconditions": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "invariants": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "error_cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["variant", "condition"],
+              "properties": {
+                "variant": { "type": "string", "minLength": 1 },
+                "condition": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "complexity_limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["max_lines", "max_nesting_depth", "purity_mode", "effect_trait_bounds"],
+            "properties": {
+              "max_lines": { "type": "integer", "minimum": 1, "maximum": 35 },
+              "max_nesting_depth": { "type": "integer", "minimum": 0, "maximum": 2 },
+              "purity_mode": { "type": "string", "enum": ["pure", "port_orchestrated"] },
+              "effect_trait_bounds": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "allowed_imports": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

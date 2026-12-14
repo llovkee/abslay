@@ -1,0 +1,41 @@
+{
+  "task_slice": {
+    "unit_id": "acquire",
+    "anchor": "abslay:unit:acquire",
+    "item_kind": "inherent_method",
+    "enclosing_impl_header_rust": "impl<S: BucketStore, C: MonotonicClock, P: PolicySource> RateLimiterService<S, C, P>",
+    "purity_mode": "port_orchestrated",
+    "hygiene_module_name": "__abslay_unit_acquire",
+    "attempt": 1,
+    "max_attempts": 3,
+    "reachable_types_rust": "pub struct BucketKey(pub u64);\npub struct Capacity(pub u64);\npub struct TokenCount(pub u64);\npub struct TimestampMs(pub u64);\npub struct RefillRatePerSec(pub u64);\npub struct QuotaPolicy { pub capacity: Capacity, pub refill_rate: RefillRatePerSec }\npub struct BucketSnapshot { pub capacity: Capacity, pub tokens: TokenCount, pub refill_rate: RefillRatePerSec, pub last_refill_ms: TimestampMs }\npub enum ServiceError<E> { Domain(RateLimitError), MissingPolicy(BucketKey), Store(E) }",
+    "expanded_port_traits_rust": "trait BucketStore { type Error; fn load(&self, key: BucketKey) -> Result<BucketSnapshot, Self::Error>; fn save(&mut self, key: BucketKey, snapshot: BucketSnapshot) -> Result<(), Self::Error>; }\ntrait MonotonicClock { fn now_ms(&self) -> TimestampMs; }\ntrait PolicySource { fn policy_for(&self, key: BucketKey) -> Option<QuotaPolicy>; }",
+    "function_signature_rust": "pub fn acquire(&mut self, key: BucketKey, requested: TokenCount) -> Result<BucketSnapshot, ServiceError<S::Error>>",
+    "preconditions": [
+      "policy.policy_for(key) returns Some(QuotaPolicy)",
+      "store.load(key) returns a valid BucketSnapshot"
+    ],
+    "postconditions": [
+      "Persisted snapshot matches returned snapshot on Ok.",
+      "Store save is never invoked when policy, refill, or consume fails."
+    ],
+    "invariants": [
+      "Delegate refill and consume to BucketSnapshot methods instead of duplicating arithmetic."
+    ],
+    "arithmetic_invariants": [
+      "No raw +, -, *, or / operators; delegate all token math to BucketSnapshot::refill and BucketSnapshot::consume."
+    ],
+    "allowed_imports": [],
+    "max_lines": 35,
+    "max_nesting_depth": 2,
+    "prior_diagnostics": []
+  },
+  "implementation_patch": {
+    "unit_id": "acquire",
+    "imports": [
+      "use super::{BucketKey, BucketSnapshot, BucketStore, MonotonicClock, PolicySource, ServiceError, TokenCount};"
+    ],
+    "helper_functions": [],
+    "function_body_rust": "let active_policy = policy.policy_for(key).ok_or(ServiceError::MissingPolicy(key))?;\nlet loaded = store.load(key).map_err(ServiceError::Store)?;\nlet configured = BucketSnapshot {\n    capacity: active_policy.capacity,\n    refill_rate: active_policy.refill_rate,\n    ..loaded\n};\nlet updated = configured.refill(clock.now_ms())?.consume(requested)?;\nstore.save(key, updated).map_err(ServiceError::Store)?;\nOk(updated)"
+  }
+}

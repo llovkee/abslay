@@ -1,0 +1,44 @@
+#:schema ../../schemas/provider-config.schema.json
+
+provider_id = "anthropic-architect"
+display_name = "Anthropic Claude Architect"
+role_compatibility = ["architect"]
+protocol = "anthropic_messages"
+
+[endpoint]
+base_url = "https://api.anthropic.com"
+api_version = "2023-06-01"
+timeout_ms = 120000
+max_retries = 3
+backoff_initial_ms = 1000
+
+[auth]
+strategy = "header_env"
+env_var = "ANTHROPIC_API_KEY"
+header_name = "x-api-key"
+
+[model]
+model_id = "claude-sonnet-4-5"
+context_window_tokens = 200000
+max_output_tokens = 16384
+
+[sampling]
+# Anthropic extended thinking requires temperature = 1.0.
+temperature = 1.0
+top_p = 1.0
+
+[structured_output]
+# Enforces JSON Schema via a single forced tool_choice function schema.
+mode = "anthropic_tool_schema"
+strict = true
+
+[reasoning]
+enabled = true
+budget_tokens = 8192
+
+[concurrency]
+max_parallel_requests = 2
+
+[pricing]
+input_usd_per_1m_tokens = 3.00
+output_usd_per_1m_tokens = 15.00

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abslay.dev/schemas/escalation.schema.json",
+  "title": "abslay EscalationReport",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["module_id", "unit_id", "failed_attempts", "resolution"],
+  "properties": {
+    "module_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "unit_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "failed_attempts": { "type": "integer", "minimum": 1 },
+    "resolution": {
+      "oneOf": [
+        { "$ref": "#/$defs/EnrichHint" },
+        { "$ref": "#/$defs/ContractDefect" }
+      ]
+    }
+  },
+  "$defs": {
+    "EnrichHint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "algorithmic_hint", "avoid_patterns"],
+      "properties": {
+        "kind": { "type": "string", "const": "enrich_hint" },
+        "algorithmic_hint": { "type": "string", "minLength": 10 },
+        "avoid_patterns": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "ContractDefect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "defect_location", "explanation", "proposed_change"],
+      "properties": {
+        "kind": { "type": "string", "const": "contract_defect" },
+        "defect_location": {
+          "type": "string",
+          "enum": ["contract_json", "interface_rs", "contract_test_rs"]
+        },
+        "explanation": { "type": "string", "minLength": 10 },
+        "proposed_change": { "type": "string", "minLength": 10 }
+      }
+    }
+  }
+}

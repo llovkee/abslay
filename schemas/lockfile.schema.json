@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abslay.dev/schemas/lockfile.schema.json",
+  "title": "abslay Cryptographic Lockfile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "hash_algorithm",
+    "module_id",
+    "files",
+    "interface_projection"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "hash_algorithm": { "type": "string", "const": "blake3" },
+    "module_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["abslay_toml_blake3", "contract_json_blake3", "test_file_blake3"],
+      "properties": {
+        "abslay_toml_blake3": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "contract_json_blake3": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "test_file_blake3": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "interface_projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_file", "normalization", "projected_blake3"],
+      "properties": {
+        "source_file": { "type": "string", "minLength": 1 },
+        "normalization": {
+          "type": "string",
+          "const": "syn_strip_unit_mods_and_reset_anchors_v1"
+        },
+        "projected_blake3": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

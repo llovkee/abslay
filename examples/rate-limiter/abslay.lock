@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "hash_algorithm": "blake3",
+  "module_id": "rate_limiter",
+  "files": {
+    "abslay_toml_blake3": "3cf70eba71787b611effc8e644aa999e3a2ec6b19502467bda369a47959786cf",
+    "contract_json_blake3": "94189be2c56abb5d125363ceba21063241255d5d2b500e09909d8a83473b9f6b",
+    "test_file_blake3": "64a97fe13275a7c5eddbb6f4ae1cd18477041113bb338dabf13a3b7808ebe2b2"
+  },
+  "interface_projection": {
+    "source_file": "src/lib.rs",
+    "normalization": "syn_strip_unit_mods_and_reset_anchors_v1",
+    "projected_blake3": "f6a4acd73e2b72c1a91912551092df61afa5db2199023e3268c01bba961c19bd"
+  }
+}

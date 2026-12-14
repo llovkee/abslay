@@ -1,0 +1,42 @@
+#:schema ../../schemas/provider-config.schema.json
+
+provider_id = "openai-architect"
+display_name = "OpenAI Reasoning Architect"
+role_compatibility = ["architect"]
+protocol = "openai_chat_completions"
+
+[endpoint]
+base_url = "https://api.openai.com/v1"
+timeout_ms = 120000
+max_retries = 3
+backoff_initial_ms = 1000
+
+[auth]
+strategy = "bearer_env"
+env_var = "OPENAI_API_KEY"
+
+[model]
+model_id = "gpt-5"
+context_window_tokens = 256000
+max_output_tokens = 16384
+
+[sampling]
+# Reasoning models ignore non-default temperature; keep 1.0 for protocol compliance.
+temperature = 1.0
+top_p = 1.0
+
+[structured_output]
+mode = "openai_json_schema"
+strict = true
+
+[reasoning]
+enabled = true
+effort = "high"
+
+[concurrency]
+max_parallel_requests = 2
+
+[pricing]
+# Reference rates for local USD budget cap enforcement; verify against current OpenAI billing.
+input_usd_per_1m_tokens = 2.50
+output_usd_per_1m_tokens = 10.00

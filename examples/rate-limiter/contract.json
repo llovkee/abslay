@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0",
+  "module_id": "rate_limiter",
+  "crate_path": "examples/rate-limiter",
+  "interface_file": "src/lib.rs",
+  "test_file": "tests/contract_test.rs",
+  "verification_tier": "standard",
+  "upstream_contracts": [],
+  "integration_test_filter": "test(/^integration::/)",
+  "units": [
+    {
+      "unit_id": "refill",
+      "anchor": "abslay:unit:refill",
+      "item_kind": "inherent_method",
+      "item_path": "BucketSnapshot::refill",
+      "test_filter": "test(/^unit_refill::/)",
+      "summary": "Advance a token bucket snapshot to a new monotonic timestamp without exceeding capacity.",
+      "depends_on": [],
+      "preconditions": [
+        "self.capacity.get() > 0",
+        "now_ms.get() >= self.last_refill_ms.get()"
+      ],
+      "postconditions": [
+        "returned.tokens.get() <= self.capacity.get()",
+        "returned.last_refill_ms == now_ms"
+      ],
+      "invariants": [
+        "Refilled tokens never exceed self.capacity.",
+        "Token calculation uses checked or saturating integer arithmetic with no overflow."
+      ],
+      "error_cases": [
+        {
+          "variant": "ZeroCapacity",
+          "condition": "self.capacity.get() == 0"
+        },
+        {
+          "variant": "ClockRegression",
+          "condition": "now_ms.get() < self.last_refill_ms.get()"
+        }
+      ],
+      "complexity_limits": {
+        "max_lines": 35,
+        "max_nesting_depth": 2,
+        "purity_mode": "pure",
+        "effect_trait_bounds": []
+      },
+      "allowed_imports": []
+    },
+    {
+      "unit_id": "consume",
+      "anchor": "abslay:unit:consume",
+      "item_kind": "inherent_method",
+      "item_path": "BucketSnapshot::consume",
+      "test_filter": "test(/^unit_consume::/)",
+      "summary": "Deduct requested tokens from a bucket snapshot when sufficient balance is available.",
+      "depends_on": [],
+      "preconditions": [
+        "self.capacity.get() > 0",
+        "self.tokens.get() >= requested.get()"
+      ],
+      "postconditions": [
+        "returned.tokens.get() == self.tokens.get() - requested.get()",
+        "returned.last_refill_ms == self.last_refill_ms"
+      ],
+      "invariants": [
+        "Available tokens never underflow below zero.",
+        "Rejected requests do not mutate the returned bucket state."
+      ],
+      "error_cases": [
+        {
+          "variant": "ZeroCapacity",
+          "condition": "self.capacity.get() == 0"
+        },
+        {
+          "variant": "InsufficientTokens",
+          "condition": "requested.get() > self.tokens.get()"
+        }
+      ],
+      "complexity_limits": {
+        "max_lines": 35,
+        "max_nesting_depth": 2,
+        "purity_mode": "pure",
+        "effect_trait_bounds": []
+      },
+      "allowed_imports": []
+    },
+    {
+      "unit_id": "acquire",
+      "anchor": "abslay:unit:acquire",
+      "item_kind": "inherent_method",
+      "item_path": "RateLimiterService::acquire",
+      "test_filter": "test(/^unit_acquire::/)",
+      "summary": "Resolve tenant policy, load bucket state, refill to current clock, consume requested tokens, and persist updated state.",
+      "depends_on": ["refill", "consume"],
+      "preconditions": [
+        "policy.policy_for(key) returns Some(QuotaPolicy)",
+        "store.load(key) returns a valid BucketSnapshot"
+      ],
+      "postconditions": [
+        "Persisted snapshot matches returned snapshot on Ok.",
+        "Store save is never invoked when policy, refill, or consume fails."
+      ],
+      "invariants": [
+        "No real system clock, policy file, or network I/O is called directly inside acquire."
+      ],
+      "error_cases": [
+        {
+          "variant": "MissingPolicy",
+          "condition": "policy.policy_for(key) returns None"
+        },
+        {
+          "variant": "Domain",
+          "condition": "refill or consume returns RateLimitError"
+        },
+        {
+          "variant": "Store",
+          "condition": "store.load or store.save returns S::Error"
+        }
+      ],
+      "complexity_limits": {
+        "max_lines": 35,
+        "max_nesting_depth": 2,
+        "purity_mode": "port_orchestrated",
+        "effect_trait_bounds": ["S: BucketStore", "C: MonotonicClock", "P: PolicySource"]
+      },
+      "allowed_imports": []
+    }
+  ]
+}

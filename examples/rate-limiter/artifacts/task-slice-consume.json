@@ -1,0 +1,44 @@
+{
+  "task_slice": {
+    "unit_id": "consume",
+    "anchor": "abslay:unit:consume",
+    "item_kind": "inherent_method",
+    "enclosing_impl_header_rust": "impl BucketSnapshot",
+    "purity_mode": "pure",
+    "hygiene_module_name": "__abslay_unit_consume",
+    "attempt": 1,
+    "max_attempts": 3,
+    "reachable_types_rust": "pub struct Capacity(pub u64);\npub struct TokenCount(pub u64);\npub struct TimestampMs(pub u64);\npub struct RefillRatePerSec(pub u64);\npub struct BucketSnapshot { pub capacity: Capacity, pub tokens: TokenCount, pub refill_rate: RefillRatePerSec, pub last_refill_ms: TimestampMs }\npub enum RateLimitError { ZeroCapacity, ClockRegression { now_ms: u64, last_refill_ms: u64 }, InsufficientTokens { available: u64, requested: u64 } }",
+    "expanded_port_traits_rust": "",
+    "function_signature_rust": "pub fn consume(self, requested: TokenCount) -> Result<Self, RateLimitError>",
+    "preconditions": [
+      "self.capacity.get() > 0",
+      "self.tokens.get() >= requested.get()"
+    ],
+    "postconditions": [
+      "returned.tokens.get() == self.tokens.get() - requested.get()",
+      "returned.last_refill_ms == self.last_refill_ms"
+    ],
+    "invariants": [
+      "Available tokens never underflow below zero.",
+      "Rejected requests do not mutate the returned bucket state."
+    ],
+    "arithmetic_invariants": [
+      "Use available.checked_sub(needed) to detect underflow; raw - operator is denied by clippy::arithmetic_side_effects."
+    ],
+    "allowed_imports": [],
+    "max_lines": 35,
+    "max_nesting_depth": 2,
+    "prior_diagnostics": []
+  },
+  "implementation_patch": {
+    "unit_id": "consume",
+    "imports": [
+      "use super::{BucketSnapshot, RateLimitError, TokenCount};"
+    ],
+    "helper_functions": [
+      "fn ensure_nonzero_capacity(snapshot: BucketSnapshot) -> Result<(), RateLimitError> { if snapshot.capacity.get() == 0 { return Err(RateLimitError::ZeroCapacity); } Ok(()) }"
+    ],
+    "function_body_rust": "ensure_nonzero_capacity(snapshot)?;\nlet available = snapshot.tokens.get();\nlet needed = requested.get();\nlet Some(remaining) = available.checked_sub(needed) else {\n    return Err(RateLimitError::InsufficientTokens {\n        available,\n        requested: needed,\n    });\n};\nOk(BucketSnapshot {\n    tokens: TokenCount(remaining),\n    ..snapshot\n})"
+  }
+}

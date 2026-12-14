@@ -1,0 +1,39 @@
+#:schema ../../schemas/provider-config.schema.json
+
+provider_id = "local-ollama-worker"
+display_name = "Local Ollama Worker"
+role_compatibility = ["worker"]
+protocol = "openai_chat_completions"
+
+[endpoint]
+base_url = "http://127.0.0.1:11434/v1"
+timeout_ms = 60000
+max_retries = 1
+backoff_initial_ms = 250
+
+[auth]
+strategy = "none"
+
+[model]
+model_id = "qwen2.5-coder:14b"
+context_window_tokens = 16384
+max_output_tokens = 2048
+
+[sampling]
+temperature = 0.0
+top_p = 1.0
+seed = 42
+
+[structured_output]
+mode = "openai_json_schema"
+strict = true
+
+[reasoning]
+enabled = false
+
+[concurrency]
+max_parallel_requests = 2
+
+[pricing]
+input_usd_per_1m_tokens = 0.0
+output_usd_per_1m_tokens = 0.0
