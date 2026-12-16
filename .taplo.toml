@@ -1,0 +1,26 @@
+include = [
+  "mise.toml",
+  ".taplo.toml",
+  "configs/providers/*.toml",
+  "examples/**/abslay.toml",
+  "examples/**/Cargo.toml",
+]
+
+[formatting]
+align_entries = false
+array_auto_expand = true
+array_auto_collapse = true
+column_width = 100
+indent_string = "  "
+
+[[rule]]
+include = ["configs/providers/*.toml"]
+
+[rule.schema]
+path = "schemas/provider-config.schema.json"
+
+[[rule]]
+include = ["examples/**/abslay.toml"]
+
+[rule.schema]
+path = "schemas/abslay-config.schema.json"
