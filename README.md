@@ -1,57 +1,67 @@
 # abslay
 
-`abslay` (Abstraction Layer) is a verified domain-core compiler for Rust workspaces that abstracts OS, compiler, and provider boundaries in the Orchestrator while keeping Contract files and Worker `TaskSlice` payloads concrete.
+`abslay` is a contract-first Rust orchestrator that freezes module interfaces and property tests into a BLAKE3 lockfile, dispatches flattened unit slices to local or cloud LLMs, and verifies every patch inside a zero-trust Bubblewrap sandbox before committing it.
 
-**Scope and Economic Positioning:** `abslay` targets high-assurance domain cores and port-orchestrated application services: financial engines, rate limiters, parsers, authorization policies, state machines, and protocol cores. Routing iterative compile-test-repair loops to zero-marginal-cost local 14B-32B models reduces cloud API spend by roughly 10x on domain logic.
+**Scope:** High-assurance domain cores and port-orchestrated services (financial engines, rate limiters, parsers, authorization policies, state machines, and protocol cores). Routing compile-test-repair loops to local 7B-32B models avoids paying cloud token costs on iterative domain logic.
 
-**Non-goals:** `abslay` does not target CRUD endpoints, UI views, exploratory prototypes, or thin concrete I/O adapters.
+**Non-goals:** CRUD endpoints, UI views, exploratory prototypes, and thin concrete I/O adapters.
 
 ## Prerequisites
 
 | Dependency | Version | Source | Purpose |
 | :--- | :--- | :--- | :--- |
-| `mise` | `>= 2026.x` | System binary | Pins tool versions and runs verification tasks |
-| `rust` | `1.100.1` | `mise` | Compiles contracts and enforces panic-free lints |
-| `uv` | `0.13.15` | `mise` | Runs `check-jsonschema==0.40.0` and `blake3==1.0.12` |
-| `taplo` | `0.10.0` | `mise` | Formats and schema-validates TOML configs |
+| `mise` | `>= 2026.x` | System binary | Pins tool versions and runs repository verification tasks |
+| `rust` | `1.100.1` | `mise` | Compiles `abslay` and target contracts with panic-free Clippy denials |
 | `cargo-nextest` | `0.9.152` | `mise` | Runs filtered process-isolated tests with timeouts |
+| `uv` | `0.13.15` | `mise` | Runs `check-jsonschema==0.40.0` and `blake3==1.0.12` |
+| `taplo` | `0.10.0` | `mise` | Formats and validates TOML files |
 | `jq` | `1.8.2` | `mise` | Inspects JSON artifacts and lockfiles |
-| `bubblewrap` | `0.11.1` | OS package | Enforces zero-trust allowlist kernel sandboxes |
-| `llama-server` | `llama.cpp` | Host binary | Serves local Small Models with GBNF JSON grammars |
-| `ollama` | `0.40.16` | Host binary | Alternative local Small Model runtime |
-| `agy` | Antigravity CLI | Host binary | Local agent harness for Big Model sessions |
+| `bubblewrap` | `>= 0.11.1` | OS package | Runs zero-trust allowlist sandboxes (`--tmpfs / --unshare-all --clearenv`) |
+| `llama-server` / `ollama` | Host binary | Local runtime | Serves local worker models (`Qwen2.5-Coder-7B/14B/32B`) |
+| `agy` | Host binary | Antigravity CLI | Optional `cli_harness` provider |
 
 ## Quickstart
 
-Run these commands from the repository root to install pinned tools and run all five verification gates (`verify:schemas`, `verify:toml`, `verify:example`, `verify:sandbox`, and `verify:lock`):
+Run these commands from the repository root:
 
 ```bash
 mise trust
 mise install
+cargo nextest run
 mise run verify
 ```
 
-Expected result: all five gates exit with code `0` and zero warnings, including live `unit_consume` `proptest` execution inside an allowlist-only `bwrap` sandbox.
+Expected result: `cargo nextest run` passes all 21 contract-engine tests, and `mise run verify` passes all five repository gates (`verify:schemas`, `verify:toml`, `verify:example`, `verify:sandbox`, `verify:lock`) with exit code `0`.
 
-## Configuration Overview
+Run the CLI directly on the reference example or a fresh module:
 
-Project behavior is controlled by `abslay.toml` ([abslay-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/abslay-config.schema.json)) and provider profiles in `configs/providers/*.toml` ([provider-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/provider-config.schema.json)).
+```bash
+cargo run -- plan examples/rate-limiter
+cargo run -- init ./tmp-mod && cargo run -- freeze ./tmp-mod && cargo run -- verify ./tmp-mod
+```
+
+## Configuration
+
+Configure modules in `abslay.toml` ([abslay-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/abslay-config.schema.json)) and provider profiles in `configs/providers/*.toml` ([provider-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/provider-config.schema.json)).
 
 | Environment Variable | Required By | Description |
 | :--- | :--- | :--- |
-| `OPENAI_API_KEY` | `configs/providers/openai.toml` | Bearer token for OpenAI API requests |
-| `ANTHROPIC_API_KEY` | `configs/providers/anthropic.toml` | Header key (`x-api-key`) for Anthropic API |
-| `GEMINI_API_KEY` | `configs/providers/google.toml` | Header key (`x-goog-api-key`) for Gemini API |
+| `OPENAI_API_KEY` | `configs/providers/openai.toml` | Bearer token for OpenAI Chat Completions |
+| `ANTHROPIC_API_KEY` | `configs/providers/anthropic.toml` | `x-api-key` header for Anthropic Messages |
+| `GEMINI_API_KEY` | `configs/providers/google.toml` | `x-goog-api-key` header for Google Gemini |
 
 ## Repository Layout
 
-- [mise.toml](file:///home/k4z10/Projects/abslay/mise.toml) - Pinned verification toolchain and task definitions
-- [docs/architecture.md](file:///home/k4z10/Projects/abslay/docs/architecture.md) - Co-approval workflow, AST lockfile projection, and parallel sandboxing
-- [docs/contract-spec.md](file:///home/k4z10/Projects/abslay/docs/contract-spec.md) - Rust AST anchor rules, hygiene namespaces, and hexagonal effect ports
-- [docs/provider-configs.md](file:///home/k4z10/Projects/abslay/docs/provider-configs.md) - Declarative provider protocol profiles and budget caps
-- [docs/cli-reference.md](file:///home/k4z10/Projects/abslay/docs/cli-reference.md) - Orchestrator CLI commands, flags, and exit codes
-- [docs/setup-runbook.md](file:///home/k4z10/Projects/abslay/docs/setup-runbook.md) - Zero-to-running local + cloud deployment and zero-trust `bwrap` guide
+- [SPEC.md](file:///home/k4z10/Projects/abslay/SPEC.md) - Formal specification for the contract engine vertical slice
+- [contracts/](file:///home/k4z10/Projects/abslay/contracts/mod.rs) - Locked domain types, error enums, and boundary traits
+- [src/](file:///home/k4z10/Projects/abslay/src/lib.rs) - Orchestrator library (`DefaultContractEngine`, `RustLanguageAdapter`, `BubblewrapSlotVerifier`, `ProviderPatchProvider`) and CLI (`src/main.rs`)
+- [tests/](file:///home/k4z10/Projects/abslay/tests/domain_and_config_tests.rs) - Locked property-based and integration tests
+- [docs/architecture.md](file:///home/k4z10/Projects/abslay/docs/architecture.md) - Module layout, four-gate slot execution, and crate stack
+- [docs/contract-spec.md](file:///home/k4z10/Projects/abslay/docs/contract-spec.md) - Anchor rules, canonical AST projection, and AST guard checks
+- [docs/cli-reference.md](file:///home/k4z10/Projects/abslay/docs/cli-reference.md) - CLI subcommands, flags, resource ceilings, and exit codes
+- [docs/provider-configs.md](file:///home/k4z10/Projects/abslay/docs/provider-configs.md) - Wire protocols, provider profiles, auth strategies, and USD caps
+- [docs/setup-runbook.md](file:///home/k4z10/Projects/abslay/docs/setup-runbook.md) - Toolchain install, local worker setup, and failure triage
 - [docs/adr/](file:///home/k4z10/Projects/abslay/docs/adr/0001-hybrid-contract-ir.md) - Architecture Decision Records (`0001` through `0004`)
-- [schemas/](file:///home/k4z10/Projects/abslay/schemas/contract.schema.json) - Formal Draft-07 and Draft 2020-12 JSON Schemas (including `lockfile.schema.json`)
-- [configs/providers/](file:///home/k4z10/Projects/abslay/configs/providers/openai.toml) - Predefined configs for OpenAI, Anthropic, Google, `llama-server`, `ollama`, and `agy`
-- [examples/rate-limiter/](file:///home/k4z10/Projects/abslay/examples/rate-limiter/Cargo.toml) - Compilable Token Bucket Contract, hexagonal ports, and `proptest` suite
+- [schemas/](file:///home/k4z10/Projects/abslay/schemas/contract.schema.json) - JSON Schemas for configs, contracts, lockfiles, slices, and escalations
+- [configs/providers/](file:///home/k4z10/Projects/abslay/configs/providers/local-llama-server.toml) - Predefined TOML provider profiles
+- [examples/rate-limiter/](file:///home/k4z10/Projects/abslay/examples/rate-limiter/Cargo.toml) - Reference Token Bucket contract and `proptest` suite

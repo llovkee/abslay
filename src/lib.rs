@@ -9,6 +9,10 @@ pub mod config;
 pub mod dag;
 pub mod domain;
 pub mod engine;
+pub mod provider;
+pub mod sandbox;
 
 pub use adapter::RustLanguageAdapter;
 pub use engine::DefaultContractEngine;
+pub use provider::ProviderPatchProvider;
+pub use sandbox::BubblewrapSlotVerifier;
