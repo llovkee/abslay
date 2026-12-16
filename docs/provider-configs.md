@@ -1,35 +1,42 @@
 # Provider Configurations
 
-`abslay` configures all cloud and local LLM backends through declarative TOML files in `configs/providers/*.toml`, validated against [provider-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/provider-config.schema.json). No external proxy daemon is required.
+`ProviderPatchProvider` (`src/provider.rs`) loads declarative TOML profiles from `configs/providers/*.toml`, validated against [provider-config.schema.json](file:///home/k4z10/Projects/abslay/schemas/provider-config.schema.json). It connects to each backend directly, with no proxy daemon.
 
-## `StructuredCompletion` Trait Boundary
+## `PatchProvider` Boundary
 
-Inside the Orchestrator, all four wire protocols implement a single `StructuredCompletion` trait (`complete_structured`). Architect interview, test generation, Worker `TaskSlice` synthesis, and escalation call sites remain agnostic to whether transport uses HTTP JSON (`reqwest 0.13.5` / `async-openai 0.43.0`) or `agy` subprocess stdio, while USD budget and `tracing` audit middleware wrap every call uniformly.
+`DefaultContractEngine::run_waves` calls `PatchProvider::next_patch(&mut self, slice: &TaskSlice) -> Result<Vec<u8>, EngineError>`. `ProviderPatchProvider` serializes the `TaskSlice`, sends it over HTTP (`reqwest::blocking::Client`) or a subprocess (`std::process::Command`), tracks cumulative USD spend from `[pricing]`, and returns raw `ImplementationPatch` JSON bytes to the AST guard.
 
-## Supported Protocols
+## Supported Wire Protocols
 
-| Protocol ID | Providers | Transport | Structured Output Mode |
+| Protocol ID | Providers | Transport | Structured Output Enforcement |
 | :--- | :--- | :--- | :--- |
-| `openai_chat_completions` | OpenAI, `llama-server`, `ollama` | `POST /v1/chat/completions` | `openai_json_schema` or `gbnf_json_schema` |
-| `anthropic_messages` | Anthropic Claude | `POST /v1/messages` | `anthropic_tool_schema` |
-| `google_gemini` | Google Gemini | `POST /v1beta/models/{id}:generateContent` | `gemini_response_schema` |
-| `cli_harness` | Antigravity CLI (`agy`) | Subprocess stdio / JSON-RPC | `cli_json_schema` |
+| `openai_chat_completions` | OpenAI, `llama-server`, `ollama` | `POST <base_url>/chat/completions` | `response_format` (`json_schema`, `strict: true`) |
+| `anthropic_messages` | Anthropic Claude | `POST <base_url>/messages` | Forced single-tool call (`tool_choice: emit_patch`) |
+| `google_gemini` | Google Gemini | `POST <base_url>/models/<id>:generateContent` | `generationConfig.responseJsonSchema` |
+| `cli_harness` | Antigravity CLI (`agy`) | Subprocess (`[cli].binary` + `batch_args`) | CLI `--json-schema` / JSON stdout |
 
-## Predefined Provider Profiles
+## Predefined Profiles
 
-| Config File | Role | Auth Strategy | Key Behavior |
-| :--- | :--- | :--- | :--- |
-| [openai.toml](file:///home/k4z10/Projects/abslay/configs/providers/openai.toml) | `architect` | `bearer_env` (`OPENAI_API_KEY`) | Strict JSON Schema + `reasoning.effort = "high"` |
-| [anthropic.toml](file:///home/k4z10/Projects/abslay/configs/providers/anthropic.toml) | `architect` | `header_env` (`ANTHROPIC_API_KEY`) | Forced single-tool schema + `budget_tokens = 8192` |
-| [google.toml](file:///home/k4z10/Projects/abslay/configs/providers/google.toml) | `architect` | `header_env` (`GEMINI_API_KEY`) | `responseJsonSchema` + `reasoning.effort = "high"` |
-| [local-llama-server.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-llama-server.toml) | `worker` | `none` | `temperature = 0.0`, GBNF grammar, 4 parallel slots |
-| [local-ollama.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-ollama.toml) | `worker` | `none` | `temperature = 0.0`, `seed = 42`, 2 parallel slots |
-| [local-agy.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-agy.toml) | `architect` | `cli_session` | `agy --print --output-format json --json-schema` |
+| File | Role | Protocol | Auth Strategy | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| [local-llama-server.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-llama-server.toml) | `worker` | `openai_chat_completions` | `none` | `127.0.0.1:8080/v1`, `temperature = 0.0`, `seed = 42`, GBNF schema |
+| [local-ollama.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-ollama.toml) | `worker` | `openai_chat_completions` | `none` | `127.0.0.1:11434/v1`, `temperature = 0.0`, `seed = 42` |
+| [local-agy.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-agy.toml) | `architect` | `cli_harness` | `cli_session` | Runs `agy --print --output-format json --effort high --sandbox --disable-slash-commands` |
+| [openai.toml](file:///home/k4z10/Projects/abslay/configs/providers/openai.toml) | `architect` | `openai_chat_completions` | `bearer_env` (`OPENAI_API_KEY`) | Strict JSON Schema, `reasoning.effort = "high"` |
+| [anthropic.toml](file:///home/k4z10/Projects/abslay/configs/providers/anthropic.toml) | `architect` | `anthropic_messages` | `header_env` (`ANTHROPIC_API_KEY`) | `anthropic-version: 2023-06-01`, forced tool schema |
+| [google.toml](file:///home/k4z10/Projects/abslay/configs/providers/google.toml) | `architect` | `google_gemini` | `header_env` (`GEMINI_API_KEY`) | `x-goog-api-key`, `responseJsonSchema` |
 
-## Schema Field Reference and `agy` Isolation
+## Authentication and Budget Enforcement
 
-- **`[endpoint]`:** Sets `base_url`, optional `api_version` (`"2023-06-01"` for Anthropic), `timeout_ms`, `max_retries`, and `backoff_initial_ms`.
-- **`[auth]`:** Selects `"bearer_env"`, `"header_env"`, `"cli_session"`, or `"none"`. Secrets load from `env_var` at runtime.
-- **`[sampling]` & `[structured_output]`:** Local workers lock `temperature = 0.0` and `seed = 42`; `llama-server` compiles JSON Schemas into GBNF sampling grammars.
-- **`[pricing]`:** Tracks cumulative USD cost per run and aborts with exit code `41` before exceeding `roles.architect.max_usd_per_run`.
-- **`cli_harness` (`agy`):** Runs `agy --print --output-format json --json-schema <schema_path> --effort high --sandbox --disable-slash-commands "<prompt>"` for batch schemas and `agy acp --stdio --sandbox --process-per-session` for interactive interviews inside a read-only workspace view.
+- `none` and `cli_session`: `ProviderPatchProvider` reads no environment secrets.
+- `bearer_env`: Reads `[auth].env_var` and sends `Authorization: Bearer <secret>`.
+- `header_env`: Reads `[auth].env_var` and sends it in `[auth].header_name` (or `x-api-key` for Anthropic / `x-goog-api-key` for Gemini). Missing environment variables fail immediately with `EngineError::SandboxFailure` (exit code `50`).
+- `[pricing]`: After each HTTP response containing token usage counts, `ProviderPatchProvider` adds `(input_tokens / 1e6) * input_usd_per_1m_tokens + (output_tokens / 1e6) * output_usd_per_1m_tokens` to `spent_usd`. Exceeding `max_usd` aborts the run before the next request.
+
+## Selecting a Worker Provider
+
+`abslay implement <module-dir>` resolves `roles.worker.provider_config` relative to `<module-dir>` by default. Pass `--provider-config <path>` to override it without modifying `abslay.toml` (which would invalidate `abslay.lock`):
+
+```bash
+cargo run -- implement ./my-module --provider-config configs/providers/local-ollama.toml
+```

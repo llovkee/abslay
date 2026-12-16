@@ -1,64 +1,78 @@
 # System Architecture
 
-`abslay` abstracts OS, compiler, and provider churn behind Rust trait boundaries in the Orchestrator while keeping Contract files and Worker `TaskSlice` payloads concrete.
+`abslay` splits contract design from code generation behind a deterministic Rust orchestrator. A human engineer and a large model author the interface, contract manifest, and tests. Once frozen into `abslay.lock`, the orchestrator feeds flattened slices to a local or cloud worker model and verifies every patch inside a Bubblewrap sandbox before committing it.
 
-## Abstraction vs. Specificity Matrix
+## Abstraction Boundaries
 
-| Layer | Strategy | Reason |
+| Layer | Approach | Reason |
 | :--- | :--- | :--- |
-| Orchestrator internals | Abstract (`LanguageAdapter`, `SandboxDriver`, `StructuredCompletion`) | Isolates OS, compiler, and vendor churn from the core state machine |
-| Module Contract (`src/lib.rs`) | Abstract (domain newtypes + capability port traits) | Decouples pure business logic from stateful I/O shells |
-| Contract representation format | Specific (native target-language source + `contract.json`) | Preserves full host type-system power and LLM pretraining alignment |
-| Orchestrator workflow | Specific (compiled fixed state machine) | Guarantees test freeze, AST guards, and escalation invariants |
-| Worker input (`TaskSlice`) | Specific (flattened AST types + expanded port signatures) | Minimizes multi-hop inference errors for local 7B-32B Small Models |
+| Orchestrator traits (`contracts/traits.rs`) | Abstract (`LanguageAdapter`, `SlotVerifier`, `PatchProvider`, `ContractEngine`) | Keeps DAG scheduling and lockfile checks independent of AST tooling, OS sandboxes, and HTTP transports |
+| Module contract (`src/lib.rs`) | Abstract (domain newtypes + capability port traits) | Separates pure domain transitions from caller-injected I/O |
+| Contract files (`src/lib.rs`, `contract.json`) | Concrete native Rust + JSON Schema | Uses `rustc` type checking directly instead of a custom IDL |
+| Execution pipeline (`src/engine.rs`) | Fixed compiled state machine | Prevents workers from skipping lockfile checks, AST guards, or retry limits |
+| Worker input (`TaskSlice`) | Concrete flattened Rust snippets | Inlines type aliases and port trait methods so small local models avoid multi-hop lookups |
 
-## Control Flow and Fixed State Machine
-
-The state machine (`DraftIntent -> Clarifying -> ContractProposed -> Frozen -> Implementing -> Verifying -> IntegrationVerify -> Verified`) is compiled and non-scriptable. Preventing user-defined prompt graphs guarantees that tests freeze before Worker execution, AST guards run before splicing, and escalation triggers strictly on retry exhaustion.
+## Execution Flow
 
 ```mermaid
 flowchart TD
-    Human["Human Engineer (Intent and Gates)"]
-    Orch["abslay Orchestrator (Fixed State Machine + petgraph)"]
-    Big["Big Model (StructuredCompletion: Cloud or agy)"]
-    Small["Small Model (StructuredCompletion: llama-server or ollama)"]
-    Lock["Test Barrier (abslay.lock blake3 + SandboxDriver)"]
-    Verify["SandboxDriver (clippy + nextest -E filter)"]
+    Human["Human Engineer"]
+    CLI["abslay CLI (src/main.rs)"]
+    Engine["DefaultContractEngine (src/engine.rs)"]
+    Adapter["RustLanguageAdapter (src/adapter.rs)"]
+    Lock["abslay.lock (BLAKE3)"]
+    Provider["ProviderPatchProvider (src/provider.rs)"]
+    Sandbox["BubblewrapSlotVerifier (src/sandbox.rs)"]
 
-    Human -->|"1. Domain prompt"| Orch
-    Orch <-->|"2. Clarification interview"| Big
-    Big -->|"3. Emit src/lib.rs + contract.json + tests/contract_test.rs"| Orch
-    Orch -->|"4. Compile oracle check"| Verify
-    Orch -->|"5. Human Gate 1 (Co-approve Contract and Test Oracle)"| Human
-    Human -->|"6. Freeze AST projection + tests into abslay.lock"| Lock
-    Orch -->|"7. Flatten TaskSlice via LanguageAdapter"| Small
-    Small -->|"8. Return ImplementationPatch JSON"| Orch
-    Orch -->|"9. Splice into mod __abslay_unit_<id> in slot sandbox"| Verify
-    Verify -->|"10a. Retry 1..3: cargo_metadata diagnostic span"| Small
-    Verify -->|"10b. 3 failures: Escalate"| Big
-    Big -->|"11. EscalationReport"| Orch
+    Human -->|"1. freeze [--force]"| CLI
+    CLI --> Engine
+    Engine -->|"2. Validate anchors + project AST"| Adapter
+    Adapter -->|"3. Write raw + projected BLAKE3"| Lock
+    Human -->|"4. implement"| CLI
+    Engine -->|"5. Plan topological waves (petgraph)"| Engine
+    Engine -->|"6. extract_slice"| Adapter
+    Engine -->|"7. Send TaskSlice JSON"| Provider
+    Provider -->|"8. Return ImplementationPatch JSON"| Engine
+    Engine -->|"9. validate_patch_ast + splice"| Adapter
+    Engine -->|"10. clippy + nextest in bwrap"| Sandbox
+    Sandbox -->|"11a. Pass: commit wave atomically"| Engine
+    Sandbox -->|"11b. Fail/Timeout: retry with Diagnostic"| Provider
+    Engine -->|"11c. Retries exhausted: escalate + block dependents"| Human
 ```
 
-## Orchestrator Boundary Traits
+## Module Layout
 
-1. **`LanguageAdapter`:** Isolates `syn 3.0.10`, `quote 1.0.47`, `prettyplease 0.3.0`, `tree-sitter-rust 0.24.2`, and `cargo_metadata 0.23.1` inside `RustLanguageAdapter` (`project_interface`, `extract_slice`, `validate_patch_ast`, `splice_hygiene_patch`, `build_verify_command`, `parse_diagnostics`). Core `petgraph 0.8.3` wave scheduling, budget tracking, and escalation remain language-agnostic.
-2. **`SandboxDriver`:** Decouples Linux `BubblewrapSandbox` (`bwrap 0.11.1` with `--tmpfs / --tmpfs "$HOME" --unshare-all --clearenv`) from `MacOsSandboxExec`, `OciContainerSandbox`, and `FirecrackerMicroVm` backends.
-3. **`StructuredCompletion`:** Unifies `openai_chat_completions`, `anthropic_messages`, `google_gemini`, and `cli_harness` (`agy` stdio/ACP) behind one typed completion contract wrapped uniformly by USD spend and `tracing` audit middleware.
+- `contracts/` (`constants.rs`, `types.rs`, `errors.rs`, `traits.rs`): Domain newtypes (`UnitId`, `ModuleId`, `Blake3Hex`, bounded `ResourceLimits`), `VerificationTier::Standard`, `ExitCode`, `EngineError`, and the four boundary traits. `contracts/` contains no business logic.
+- `src/domain.rs`: Validation constructors for every domain newtype and the `EngineError::exit_code` mapping.
+- `src/config.rs`: Strict `deny_unknown_fields` loaders for `abslay.toml` and `contract.json`. Rejects `verification_tier = "formal"` with `EngineError::UnsupportedFeature` (exit code `10`).
+- `src/dag.rs`: `petgraph`-backed topological wave planner (`plan_waves`). Rejects duplicate unit IDs, unknown dependencies, and cycles with exit code `10`.
+- `src/ast_proj.rs`: Bidirectional anchor validation (`validate_anchors`), canonical interface projection (`project_interface`), and hygiene module splicing (`splice_hygiene_patch`) for free functions, inherent methods, and trait impl methods.
+- `src/ast_guard.rs`: `syn` AST guard (`validate_patch_ast`, `validate_hygiene_modules`). Checks payload size, syntax, forbidden macros and paths, `unsafe`, lint suppressions, exact `allowed_imports`, `prettyplease` line count, and control-flow nesting depth.
+- `src/ast_slice.rs`: Extracts `TaskSlice` payloads (`extract_slice`), inlines type aliases, and copies port trait definitions.
+- `src/sandbox.rs`: `BubblewrapSlotVerifier` (`SlotVerifier` driver) runs `bwrap` with allowlist mounts and wall-clock timeouts.
+- `src/provider.rs`: `ProviderPatchProvider` (`PatchProvider` driver) talks to OpenAI-compatible HTTP (`llama-server`, `ollama`, OpenAI), Anthropic Messages, Google Gemini, and `agy` CLI subprocesses.
+- `src/engine.rs`: `DefaultContractEngine` runs `freeze`, recursive `verify`, `plan_waves`, and `run_waves`.
 
-## Orchestrator Rust Crate Stack
+## Four-Gate Slot Verification and Wave Commits
 
-| Crate | Stable Version | Boundary / Responsibility |
+Inside `run_waves`, each unit runs in an isolated slot without touching the shared `src/lib.rs` until the wave completes. A slot passes only when all four sequential gates succeed:
+
+1. `validate_patch_ast` accepts the raw JSON payload (size, schema, AST rules, exact imports, formatted line count, nesting depth).
+2. `splice_hygiene_patch` followed by `project_interface` produces a projected BLAKE3 digest identical to `abslay.lock`.
+3. `cargo clippy --offline --all-targets -- -D warnings` exits `0` inside `bwrap` within `compile_timeout_secs` (ceiling `300` seconds).
+4. `cargo nextest run --offline --test contract_test -E <test_filter>` exits `0` inside `bwrap` within `per_test_timeout_ms`.
+
+Any failure or timeout consumes one retry attempt and appends structured `Diagnostic` entries to `prior_diagnostics` for the next `TaskSlice`. When a wave finishes, passing units commit in deterministic `UnitId` order. Units that exhaust `max_local_retries` emit an `EscalationReport`, leave `src/lib.rs` unchanged for that unit, and block dependent units in later waves while independent branches keep running.
+
+## Crate Dependencies
+
+| Crate | Version | Role |
 | :--- | :--- | :--- |
-| `syn` + `quote` + `prettyplease` | `3.0.10` / `1.0.47` / `0.3.0` | `RustLanguageAdapter` AST projection, guards, and splicing |
-| `tree-sitter` + `tree-sitter-rust` | `0.27.3` / `0.24.2` | Structural complexity checks (`max_lines <= 35`, `nesting <= 2`) |
-| `cargo_metadata` | `0.23.1` | Typed compiler diagnostic extraction (`--message-format=json`) |
-| `petgraph` | `0.8.3` | Language-agnostic `depends_on` DAG and wave scheduling |
-| `serde` + `serde_json` | `1.0.230` / `1.0.157` | Config and protocol payload serialization |
-| `schemars` + `jsonschema` | `1.2.3` / `0.66.1` | Draft 2020-12 schema generation and validation |
-| `reqwest` + `async-openai` + `tokio` | `0.13.5` / `0.43.0` / `1.54.2` | `StructuredCompletion` HTTP transport and parallel worker slots |
-| `blake3` | `1.8.9` | Tamper-evident lockfile (`syn_strip_unit_mods_and_reset_anchors_v1`) |
-| `clap` + `tracing` + `tracing-subscriber` | `4.6.10` / `0.1.44` / `0.3.23` | CLI interface and JSONL audit telemetry |
-
-## Parallel Slot Sandboxing and 3-Ring Workspaces
-
-During `freeze`, `SandboxDriver` pre-warms `target/abslay-base/`. Parallel slots clone that seed into isolated `CARGO_TARGET_DIR` paths, splice into private `mod __abslay_unit_<id>` namespaces, run `-E 'test(/^unit_<id>::/)'`, and commit verified waves single-threadedly. Across multi-crate workspaces (`upstream_contracts`), `abslay` models Ring 1 (`pure` domain cores) and Ring 2 (`port_orchestrated` services over `BucketStore`, `MonotonicClock`, `PolicySource`), while Ring 3 concrete I/O adapters remain outside `abslay`.
+| `syn` + `quote` + `prettyplease` + `proc-macro2` | `3.0.10` / `1.0.47` / `0.3.0` / `1.0.107` | Rust AST parsing, projection, guards, and splicing |
+| `blake3` | `1.8.9` | Raw file digests and canonical projected interface digest |
+| `petgraph` | `0.8.3` | Dependency cycle detection and topological wave planning |
+| `serde` + `serde_json` + `toml` | `1.0.230` / `1.0.157` / `1.2.3` | Strict config, manifest, lockfile, and patch serialization |
+| `thiserror` | `2.0.21` | Typed `EngineError` definitions |
+| `clap` | `4.6.10` | CLI argument parsing in `src/main.rs` |
+| `reqwest` (blocking + json) | `0.13.5` | HTTP transport for cloud and local LLM servers |
+| `tempfile` + `wait-timeout` | `3.27.0` / `0.2.1` | Isolated slot copies and subprocess wall-clock timeouts |

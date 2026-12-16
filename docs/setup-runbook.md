@@ -1,35 +1,49 @@
-# Hybrid Setup and Operations Runbook
+# Setup and Operations Runbook
 
-This runbook configures a local Worker (`llama-server` or `ollama`), a cloud or CLI Architect (`openai`, `anthropic`, `google`, or `agy`), and the zero-trust `bubblewrap` verification sandbox.
+Install the pinned Rust toolchain, verify Bubblewrap (`bwrap`), and start a local worker model (`llama-server` or `ollama`) before running `abslay implement`.
 
-## 1. Prerequisites and Toolchain Bootstrap
+## 1. Install Prerequisites
 
-1. Install OS-level sandboxing (`bubblewrap >= 0.11.1`):
+1. Install Bubblewrap (`>= 0.11.1`) on Linux:
    ```bash
    sudo apt update && sudo apt install -y bubblewrap
    ```
-2. Trust and install pinned tools in the repository root via `mise`:
+2. Trust and install the pinned toolchain from [mise.toml](file:///home/k4z10/Projects/abslay/mise.toml) in the repository root:
    ```bash
    mise trust
    mise install
    ```
-3. Verify `bwrap` supports zero-trust allowlist namespaces (`--tmpfs /`, `--unshare-all`, `--clearenv`) so `rustc` macro expansion (`include_bytes!`, `env!`) cannot read `/etc` or `$HOME` secrets:
+3. Confirm unprivileged user namespaces work under `--tmpfs /`, `--unshare-all`, and `--clearenv`:
    ```bash
    bwrap --tmpfs / --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
      --symlink usr/bin /bin --unshare-all --clearenv -- /usr/bin/true
    ```
 
-## 2. Local Small Model Setup (Worker Role)
+## 2. Build and Verify the Orchestrator
 
-| VRAM Tier | Recommended Model Class | Quantization | Parallel Slots |
+Run the locked contract test suite, linter, lockfile integrity check, and repository verification gates from the repository root:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run
+sha256sum -c .lock.sha256
+mise run verify
+```
+
+All five commands must exit with code `0` and zero warnings.
+
+## 3. Start a Local Worker Model
+
+| VRAM | Model Class | Quantization | Parallel Slots |
 | :--- | :--- | :--- | :--- |
 | `8 GB` | `Qwen2.5-Coder-7B-Instruct` | `Q4_K_M` | `2` |
 | `16 GB` | `Qwen2.5-Coder-14B-Instruct` | `Q4_K_M` | `4` |
 | `24+ GB` | `Qwen2.5-Coder-32B-Instruct` | `Q4_K_M` or `Q8_0` | `4` |
 
-### Option A: `llama-server` (Recommended for GBNF Grammar Enforcement)
+### Option A: `llama-server` (GBNF grammar enforcement)
 
-Start `llama-server` matching `configs/providers/local-llama-server.toml`:
+Matches [local-llama-server.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-llama-server.toml):
 
 ```bash
 llama-server \
@@ -41,9 +55,15 @@ llama-server \
   --temp 0.0
 ```
 
+Check readiness:
+
+```bash
+curl -sf http://127.0.0.1:8080/health | jq .
+```
+
 ### Option B: `ollama`
 
-Create a locked `Modelfile` and start the model matching `configs/providers/local-ollama.toml`:
+Create a deterministic `Modelfile` matching [local-ollama.toml](file:///home/k4z10/Projects/abslay/configs/providers/local-ollama.toml):
 
 ```text
 FROM qwen2.5-coder:14b
@@ -57,36 +77,35 @@ ollama create abslay-worker -f Modelfile
 ollama serve
 ```
 
-## 3. Big Model Setup (Architect Role)
+## 4. Configure Cloud or `agy` Providers (Optional)
 
-- **Option A (`agy` CLI Harness):** Authenticate once with `agy login` and verify structured output:
-  ```bash
-  agy models
-  agy --print --output-format json --json-schema schemas/escalation.schema.json \
-    --sandbox --disable-slash-commands "Return a valid enrich_hint example for unit_id refill."
-  ```
-- **Option B (Direct Cloud API):** Export the environment variable required by your chosen file in `configs/providers/`:
-  ```bash
-  export OPENAI_API_KEY="<YOUR_KEY>"      # configs/providers/openai.toml
-  export ANTHROPIC_API_KEY="<YOUR_KEY>"   # configs/providers/anthropic.toml
-  export GEMINI_API_KEY="<YOUR_KEY>"      # configs/providers/google.toml
-  ```
+For the `agy` CLI harness, run `agy login` once and confirm with `agy models`.
 
-## 4. Post-Setup Verification
-
-Run all five repository verification gates (`verify:schemas`, `verify:toml`, `verify:example`, `verify:sandbox`, and `verify:lock`) and check local worker readiness:
-
+For cloud APIs, export the key variable referenced by your profile in `configs/providers/`:
 ```bash
-mise run verify
-curl -sf http://127.0.0.1:8080/health | jq .
+export OPENAI_API_KEY="<OPENAI_API_KEY>"
+export ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>"
+export GEMINI_API_KEY="<GEMINI_API_KEY>"
 ```
 
-## 5. Failure Triage
+## 5. Run a Module Workflow
+
+```bash
+cargo run -- init ./my-module
+cargo run -- freeze ./my-module
+cargo run -- verify ./my-module
+cargo run -- implement --dry-run ./my-module
+cargo run -- implement ./my-module --provider-config configs/providers/local-llama-server.toml
+```
+
+## 6. Failure Triage
 
 | Symptom | Likely Cause | Resolution |
 | :--- | :--- | :--- |
-| `bwrap: Creating new namespace failed` | Kernel blocks unprivileged user namespaces | Enable `kernel.unprivileged_userns_clone=1` or configure AppArmor profile for `bwrap` |
-| `bwrap: Can't mkdir parents` | Relative `--bind` path used under `--tmpfs /` | Pass absolute paths to `--bind` and `--ro-bind` inside `bwrap` |
-| `cargo-nextest` kills test early | Worker generated an infinite loop | Increase `per_test_timeout_ms` only for heavy `proptest` suites, or let retry loop fix the loop |
-| `verify:lock` reports projection mismatch | `src/lib.rs` signature or type changed after `freeze` | Revert unauthorized interface edit or re-approve via `Human Gate 1` |
-| `taplo check` fails on provider TOML | Typo or unknown field in `configs/providers/` | Compare fields against `schemas/provider-config.schema.json` |
+| Exit code `10`: `lockfile already exists` | `freeze` ran on an already-frozen module | Pass `--force` only after reviewing interface and test changes |
+| Exit code `10`: `unsupported feature` | `verification_tier = "formal"` set in config or contract | Switch `verification_tier` to `"standard"` |
+| Exit code `20`: digest or projection mismatch | `src/lib.rs`, `contract.json`, `tests/`, or an upstream module changed after `freeze` | Revert the unauthorized edit or re-freeze with `--force` |
+| Exit code `20`: hygiene guard violation | Spliced `mod __abslay_unit_<id>` contains `unsafe`, forbidden macros/paths, or `#[allow]`/`#[expect]` | Remove the offending code and re-run `implement` |
+| Exit code `30`: escalation required | A unit exhausted `max_local_retries` on AST guard, compile, test, or timeout failures | Inspect printed diagnostics, refine contract invariants, and re-run |
+| Exit code `50`: `bwrap: Creating new namespace failed` | Host kernel or AppArmor blocks unprivileged user namespaces | Enable `kernel.unprivileged_userns_clone=1` or add an AppArmor profile for `bwrap` |
+| Exit code `50`: provider transport or auth error | Local worker server is stopped or API key env var is unset | Verify `http://127.0.0.1:8080/health` or export the required key |

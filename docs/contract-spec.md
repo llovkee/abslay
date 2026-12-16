@@ -1,32 +1,60 @@
 # Contract Specification
 
-`abslay` pairs native target-language interface code (`src/lib.rs`) with a Draft 2020-12 manifest (`contract.json`), co-approved alongside `tests/contract_test.rs` at `Human Gate 1`.
+An `abslay` module contract pairs a native Rust interface file (`src/lib.rs`) with a JSON manifest (`contract.json`, validated against [contract.schema.json](file:///home/k4z10/Projects/abslay/schemas/contract.schema.json)) and a unit-scoped test suite (`tests/contract_test.rs`).
 
-## Native Source Over Universal IDL
+## Native Rust Interface and AST Anchors
 
-`abslay` never abstracts `src/lib.rs` into a language-neutral IDL (such as WIT, Protobuf, or custom YAML). A universal IDL strips Rust ownership, lifetimes, `thiserror` sum types, and `rustc` type-checking while forcing models to emit out-of-distribution syntax. Each `LanguageAdapter` consumes native source files directly.
+Target crates compile on `rustc 1.100.1` (`edition = "2024"`) with `unsafe_code = "forbid"` and panic-free Clippy denials (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `unimplemented`, `indexing_slicing`, `arithmetic_side_effects`, `dbg_macro`).
 
-## Capability Port Traits and AST Anchors (`src/lib.rs`)
+Every unit declared in `contract.json` must map one-to-one to a Rust item in `src/lib.rs` matching its `item_kind` (`free_fn`, `inherent_method`, or `trait_impl_method`). Its body must be one of two exact forms:
 
-Every target crate must compile under `rustc 1.100.1` (`edition = "2024"`) and `cargo clippy --all-targets -- -D warnings` with zero `#[allow(...)]` attributes.
+- Unimplemented anchor: `{ todo!("abslay:unit:<unit_id>") }`
+- Spliced delegation: `{ __abslay_unit_<unit_id>::execute(<args>) }`
 
-- **AST Anchor Items (`item_kind`):** Contracts support `free_fn`, `inherent_method` (`impl Type`), and `trait_impl_method` (`impl Trait for Type`), including lifetimes and generics. `RustLanguageAdapter` locates units solely by `todo!("abslay:unit:<unit_id>")`.
-- **Capability Port Traits (`purity_mode`):**
-  - `pure`: Deterministic state transitions with zero I/O or trait side effects.
-  - `port_orchestrated`: Service methods bounded by explicit capability traits (`BucketStore`, `MonotonicClock`, `PolicySource`), delegating all I/O to caller-injected ports.
-- **Hygiene Module Splice:** Worker `imports`, `helper_functions`, and `execute(...)` splice inside `mod __abslay_unit_<unit_id>`, and the anchored stub becomes `__abslay_unit_<unit_id>::execute(...)`.
+Duplicate anchors, missing anchors, orphan anchors not listed in `contract.json`, and `item_kind` mismatches fail `freeze` with exit code `10`. Any other statement or expression inside an anchored body fails `verify` with exit code `20`.
 
-## Worker `TaskSlice` Flattening Rules
+## Purity Modes and Capability Ports
 
-Local 7B-32B Small Models lose accuracy when resolving multi-hop trait hierarchies, type aliases, or declarative macros. `RustLanguageAdapter::extract_slice` must flatten every [task-slice.schema.json](file:///home/k4z10/Projects/abslay/schemas/task-slice.schema.json) payload:
-1. Inline type aliases and expand macro-derived items inside `reachable_types_rust`.
-2. Inline resolved associated types and reachable trait method signatures into `expanded_port_traits_rust` for `port_orchestrated` units (empty string `""` for `pure` units).
-3. State explicit checked/saturating arithmetic rules inside `arithmetic_invariants`.
+- `pure`: Deterministic transition with no I/O or effect traits. `expanded_port_traits_rust` in `TaskSlice` is always empty (`""`).
+- `port_orchestrated`: Service logic constrained by caller-injected capability traits listed in `complexity_limits.effect_trait_bounds`. `extract_slice` copies matching trait definitions from `src/lib.rs` into `expanded_port_traits_rust`.
 
-### Compiler and AST Panic-Freedom Guards
+`verification_tier` currently supports `"standard"` only. Setting `"formal"` in `abslay.toml` or `contract.json` returns `EngineError::UnsupportedFeature` (exit code `10`).
 
-`Cargo.toml` forbids `unsafe_code` and denies `unwrap_used`, `expect_used`, `panic`, `unreachable`, `unimplemented`, `indexing_slicing`, `arithmetic_side_effects`, and `dbg_macro`. The `syn` AST guard also rejects `todo!()`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!`, `std::fs`, `std::net`, `std::process`, `std::env`, and `static mut` inside `ImplementationPatch`.
+## Canonical Interface Projection and `abslay.lock`
 
-## Scoped Test Suite (`tests/contract_test.rs`)
+`abslay.lock` (schema: [lockfile.schema.json](file:///home/k4z10/Projects/abslay/schemas/lockfile.schema.json)) stores 64-character lowercase BLAKE3 digests for raw `abslay.toml`, `contract.json`, and `test_file`, plus the projected digest of `interface_file` under `syn_strip_unit_mods_and_reset_anchors_v1`.
 
-Organize tests into unit-scoped modules matching `units[].test_filter` (for example `mod unit_consume`, `mod unit_acquire`) plus `mod integration` so DAG waves verify completed units hermetically without triggering downstream `todo!()` panics.
+`project_interface` computes that digest in four steps:
+
+1. Parse `interface_file` with `syn`.
+2. Strip every `mod __abslay_unit_<unit_id>` item only when the module is private (`Visibility::Inherited`) and `<unit_id>` exists in `contract.json`. Undeclared or non-private `__abslay_unit_*` modules fail with exit code `20`.
+3. Reset every anchored unit body to `{ todo!("abslay:unit:<unit_id>") }` after verifying it is either that anchor or a single `__abslay_unit_<unit_id>::execute(...)` call.
+4. Format the resulting AST with `prettyplease::unparse` and hash the output with BLAKE3.
+
+Comments and whitespace outside code tokens do not change the digest. Editing any type, signature, trait bound, or attribute outside declared private hygiene modules changes the digest and fails `verify` with exit code `20`.
+
+`verify` also checks every path listed in `upstream_contracts` recursively. A tampered upstream file fails with exit code `20`; a cycle in `upstream_contracts` or `depends_on` fails with exit code `10`.
+
+## Hygiene Splicing and AST Guard
+
+When splicing an `ImplementationPatch`, `RustLanguageAdapter::splice_hygiene_patch` inserts `imports`, `helper_functions`, and `pub(super) fn execute(...)` inside `mod __abslay_unit_<unit_id>` and replaces the anchored body with `__abslay_unit_<unit_id>::execute(...)`.
+
+`validate_patch_ast` runs before splicing, and `validate_hygiene_modules` re-runs the same AST checks on every spliced `mod __abslay_unit_<unit_id>` (including module attributes) during `verify`. Both reject:
+
+| Rule | Rejected Constructs |
+| :--- | :--- |
+| Payload size | Serialized `ImplementationPatch` exceeding `sandbox.max_patch_bytes` (ceiling `65536` bytes) or invalid JSON |
+| Safety | `unsafe` blocks, `unsafe fn` signatures (free, inherent, or trait), `unsafe trait`, `unsafe impl`, `extern` foreign blocks, `static mut` |
+| Macros and items | `todo!`, `unimplemented!`, `unreachable!`, `panic!`, `dbg!`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` (in expression, statement, or item position), `macro_rules!`, `extern crate`, nested or out-of-line `mod` |
+| Lint suppression | `#[allow(...)]`, `#![allow(...)]`, `#[expect(...)]`, `#![expect(...)]`, and `#[cfg_attr(...)]` / `#![cfg_attr(...)]` targeting `allow` or `expect` |
+| Forbidden paths | Any `use`, expression path, or type path (after stripping leading `::`) rooted at `std::fs`, `std::net`, `std::process`, `std::env`, `std::os`, `std::ffi`, `std::thread`, or `core::ffi` |
+| Exact import allowlist | Any wildcard import (`*`) or any `use` / external multi-segment path outside local/crate/prelude items that does not match an entry in `unit.allowed_imports` verbatim |
+| Complexity ceilings | Any function whose `prettyplease`-formatted non-empty body line count exceeds `max_lines` (ceiling `35`) or whose nesting depth across `if`, `match`, `for`, `while`, `loop`, closures, and block expressions exceeds `max_nesting_depth` (ceiling `2`) |
+
+## Worker `TaskSlice` Flattening
+
+`extract_slice` builds a schema-valid [task-slice.schema.json](file:///home/k4z10/Projects/abslay/schemas/task-slice.schema.json) payload for a single unit. It collects structs and enums into `reachable_types_rust`, inlines `type Alias = Target;` aliases into `function_signature_rust`, sets `enclosing_impl_header_rust` for `inherent_method` and `trait_impl_method` items, populates `expanded_port_traits_rust` for `port_orchestrated` units, and includes explicit checked/saturating arithmetic rules in `arithmetic_invariants`.
+
+## Unit-Scoped Tests
+
+Group tests in `tests/contract_test.rs` into per-unit modules matching `units[].test_filter` (for example `mod unit_consume` matched by `test(/^unit_consume::/)`). This lets `cargo nextest` verify wave-1 units without hitting `todo!()` panics in downstream units.
